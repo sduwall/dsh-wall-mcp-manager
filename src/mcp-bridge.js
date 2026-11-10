@@ -18,6 +18,15 @@ export const BRIDGE_PREFIX = '/api/dsh-wall-mcp-manager'
 export const BRIDGE_NAMESPACE = 'dsh-wall-mcp-manager'
 
 /**
+ * 条目 id 的兜底后缀。
+ *
+ * DSH 0.1.7-alpha.1 起，settings 的 `describe()` 用 profile 条目 id 作 `ns`，
+ * 而条目 id 由包名派生（本插件常见为 `wall-mcp-manager`），与上面的命名空间
+ * 常量不再相等。运行时键优先，取不到时用这个后缀兜底，避免界面直接失效。
+ */
+const ENTRY_ID_SUFFIX = 'wall-mcp-manager'
+
+/**
  * 单次请求体上限。
  *
  * 比 dsh-client-info 的 64KB 放宽到 256KB：一份服务清单要装 args 数组、
@@ -120,6 +129,35 @@ export function validateOps(ops) {
 }
 
 /**
+ * 在 describe 结果里定位本插件的描述符。
+ *
+ * 两代 settings 的寻址键不同：
+ * - 0.1.2-alpha.2 ~ 0.1.6：`ns` 就是插件注册的命名空间；
+ * - 0.1.7-alpha.1 起（含 0.2.x）：`ns` 是 profile 条目 id，由包名派生。
+ *
+ * 顺序：运行时键 → 命名空间常量 → 条目 id 后缀。三步都是**只在自己的**描述符里
+ * 找，不会误取别的命名空间；全都命不中就如实返回 undefined，由上层报
+ * `namespace-unregistered`，绝不猜一个键去写。
+ *
+ * @param {{ describe: (options?: object) => Array<object> }} settings settings 服务
+ * @param {() => string} [settingsKey] 运行时寻址键
+ * @returns {object|undefined} 首个匹配的描述符
+ */
+export function locateDescriptor(settings, settingsKey) {
+  const list = settings.describe({ redactSecrets: true })
+  if (!Array.isArray(list)) return undefined
+
+  const key = typeof settingsKey === 'function' ? settingsKey() : undefined
+  if (typeof key === 'string' && key !== '') {
+    const hit = list.find((item) => item?.ns === key)
+    if (hit !== undefined) return hit
+  }
+  const legacy = list.find((item) => item?.ns === BRIDGE_NAMESPACE)
+  if (legacy !== undefined) return legacy
+  return list.find((item) => typeof item?.ns === 'string' && item.ns.endsWith(ENTRY_ID_SUFFIX))
+}
+
+/**
  * 注册配置桥路由。
  *
  * 路由（均为 POST，读操作也走 POST 以统一处理，且避免任何 GET 缓存歧义）：
@@ -138,6 +176,7 @@ export function validateOps(ops) {
  * @param {object} hooks 宿主侧数据源
  * @param {() => object} hooks.describeServers 返回各服务挂载状态
  * @param {() => object} hooks.describeTools 返回按服务归组的工具清单
+ * @param {() => string} [hooks.settingsKey] 返回当前世代用于寻址 settings 描述符的键
  * @returns {() => void} 反注册函数
  */
 export function registerBridgeRoutes(ctx, hooks = {}) {
@@ -175,8 +214,7 @@ export function registerBridgeRoutes(ctx, hooks = {}) {
     })
 
   /** describe 的结果在 mutate 后也要回一份，抽出来避免两处走样 */
-  const readDescriptor = (settings) =>
-    settings.describe({ redactSecrets: true }).find((item) => item.ns === BRIDGE_NAMESPACE)
+  const readDescriptor = (settings) => locateDescriptor(settings, hooks.settingsKey)
 
   const disposeDescribe = ctx.webServer.register({
     kind: 'exact',
@@ -204,8 +242,18 @@ export function registerBridgeRoutes(ctx, hooks = {}) {
       if (!verdict.ok) {
         return sendJson(res, 200, { ok: false, code: 'rejected', message: verdict.message })
       }
+      // 先定位再写：0.1.7+ 的 mutate 第一个参数是条目 id，必须用 describe 给出的
+      // 真实 ns，而不是我们以为的命名空间
+      const target = readDescriptor(settings)
+      if (target === undefined) {
+        return sendJson(res, 200, {
+          ok: false,
+          code: 'namespace-unregistered',
+          message: '插件尚未注册配置命名空间（可能已被 enabled=false 卸载）',
+        })
+      }
       await settings.mutate(
-        BRIDGE_NAMESPACE,
+        target.ns,
         verdict.ops,
         typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
       )

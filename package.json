@@ -1,6 +1,6 @@
 {
   "name": "@sduwall/dsh-wall-mcp-manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH 插件：集中管理 MCP 服务配置，并展示每个 MCP 的工具清单、参数与返回契约",
   "license": "MIT",
   "author": "sduwall",
@@ -60,12 +60,21 @@
         "0.1.5-rc.2",
         "0.1.6-alpha.2"
       ],
-      "verifiedRange": ">=0.1.2-alpha.2（全部已发布版本均经 scripts/verify-dsh-versions.mjs 静态核对 API 一致）",
-      "note": "DSH 0.1.2-alpha 起 @deepseek-ai/dsh-settings 移除了顶层导出 installSettingsSection，改由注入的 settings 服务方法 ctx.settings.installSection 承载。本插件 0.2.0+ 仅支持该新接口；旧版 DSH（≤0.1.1-rc.2）请锁定 0.1.0。verifiedDshVersions 下列出的每一个版本均为【真机加载验证】：用 npx 实装对应 DSH、junction 挂载到 wall profile、实际启动并确认 web 可访问（token 鉴权握手正常），且本插件成功加载、能正常拉起并管理 MCP server（如日志可见 mysql_mcp_server 启动并响应 ListToolsRequest）。其中 0.1.2-alpha.2 为兼容下限（0.1.2-alpha.3/.4/.5 与之下限版本 API 完全一致，已通过静态核对覆盖），0.1.5-rc.2 属 latest 稳定线、0.1.6-alpha.2 属 alpha 线。此外 verifiedRange 覆盖的全部版本均已通过静态接口核对。运行时请用 `npm run verify:dsh` 复检当前 DSH 版本是否仍兼容。"
+      "staticallyVerifiedVersions": [
+        "0.1.7-rc.2",
+        "0.2.0-rc.2",
+        "0.2.2-rc.1"
+      ],
+      "settingsApiGenerations": {
+        "install-section": "dsh-settings 0.1.2-alpha.2 ~ 0.1.6.x：ctx.settings.installSection(owner, ns, schema, entry, hooks) 显式注册命名空间",
+        "volatile-config": "dsh-settings 0.1.7-alpha.1 起（含 0.2.x）：installSection 已删除；改为 Config 里 .volatile() 标出可热改字段，SettingsForms 按 schema 投影表单并按 profile 条目 id 寻址，变更经 loader/volatile-update 原地写回"
+      },
+      "verifiedRange": ">=0.1.2-alpha.2（0.1.2-alpha.2 ~ 0.1.6-alpha.2 为真机加载验证；0.1.7 起的全部已发布版本经 scripts/verify-dsh-versions.mjs 静态核对两代 API 一致）",
+      "note": "0.2.1 起同时兼容两代 settings 接口：启动时用 detectSettingsApi 探测，旧世代走 installSection，新世代（0.1.7+/0.2.x）走 volatile 配置 + configure({auto:false}) + loader/volatile-update 重新对账。0.1.7-alpha.1 是分界点——它删除了 installSection，也是单方面破坏 0.2.0 的直接原因。桥路由不再写死命名空间：按运行时条目 id（ctx.fiber.entry.options.id）定位描述符，并以命名空间常量与 `wall-mcp-manager` 后缀兜底。verifiedDshVersions 为真机加载验证过的版本；staticallyVerifiedVersions 为仅静态核对（拉取 unpkg 产物比对 API 表面）的版本，发布前建议用 `npm run verify:dsh` 复检，真机可用 `dsh --profile <p>` 加载后确认设置页可读写。"
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.1"
+    "@deepseek-ai/schemastery": "~3.18.4"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.2",
@@ -80,7 +89,7 @@
     "@deepseek-ai/dsh-settings": ">=0.1.2-alpha.2"
   },
   "scripts": {
-    "test": "node tests/inventory.test.mjs && node tests/mcp-bridge.test.mjs && node tests/client-bundle.test.mjs",
+    "test": "node tests/inventory.test.mjs && node tests/mcp-bridge.test.mjs && node tests/client-bundle.test.mjs && node tests/settings-compat.test.mjs",
     "verify:dsh": "node scripts/verify-dsh-versions.mjs",
     "prepublishOnly": "npm test && npm run verify:dsh"
   }

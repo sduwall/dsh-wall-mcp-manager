@@ -6,6 +6,7 @@ import {
   fiberStateLabel,
   groupTools,
   planServers,
+  unwrapVolatile,
 } from './inventory.js'
 
 export const name = 'dsh-wall-mcp-manager'
@@ -18,10 +19,10 @@ export const name = 'dsh-wall-mcp-manager'
  *   自身就 `inject: ['tools']`——宿主没有 tools 时实例根本起不来，
  *   把它列成硬依赖比运行到一半再失败更诚实。
  *
- * `settings` 与 `webServer` 都是**可选**依赖：前者经由注入的 `ctx.settings`
- * 服务（`SettingsProvider`）按需接入设置面板——仅 DSH ≥ 0.1.2-alpha 提供该服务，
- * 旧版 DSH 因已移除 `installSettingsSection` 而不兼容本插件；后者只影响界面能否
- * 读写配置，headless 宿主里插件照常挂载 MCP。
+ * `settings` 与 `webServer` 都是**可选**依赖：前者经注入的 `ctx.settings` 服务按需
+ * 接入设置面板，并同时兼容两代接口（0.1.2-alpha.2~0.1.6 的 `installSection`，
+ * 以及 0.1.7+ / 0.2.x 的 volatile 配置 + 自动表单，见 `detectSettingsApi`）；
+ * 后者只影响界面能否读写配置，headless 宿主里插件照常挂载 MCP。
  */
 export const inject = ['loader', 'tools']
 
@@ -34,8 +35,68 @@ export { MCP_PACKAGE }
 
 /** 用户可配置的 settings 命名空间（对应 settings.yaml 中的 `dsh-wall-mcp-manager:` 段）。
  * 自 DSH 0.1.2-alpha 起 dsh-settings 移除了顶层 settingsNamespace，命名空间改为
- * 直接传字面量小写连字符字符串（须匹配 /^[a-z][a-z0-9-]*$/）。 */
+ * 直接传字面量小写连字符字符串（须匹配 /^[a-z][a-z0-9-]*$/）。
+ *
+ * 注意：DSH 0.1.7-alpha.1 起 settings 不再按「命名空间」寻址，而是按 profile
+ * 条目 id（`entry.options.id`）——两者不一定相同（条目 id 通常由包名派生）。
+ * 因此桥路由不写死它，而是由运行时的 settingsKey 解析。 */
 const SETTINGS_NAMESPACE = 'dsh-wall-mcp-manager'
+
+/** 条目 id 无法解析时的兜底后缀匹配（describe 的 ns 形如 `wall-mcp-manager`） */
+const ENTRY_ID_SUFFIX = 'wall-mcp-manager'
+
+/**
+ * 把「可热改」字段标成 volatile。
+ *
+ * DSH 0.1.7-alpha.1 起，settings 的自动表单只投影 volatile 字段
+ * （`volatileForm()` 读 `schema.meta.volatile`），且只有 volatile 字段的变更
+ * 才能在不重启插件 fiber 的前提下写回运行中的 Config 引用——这正好是本插件
+ * 想要的语义：改配置只该触发一次对账，不该把插件整体卸载重挂。
+ *
+ * schemastery 3.18.4 起提供 `.volatile()`；更早的版本没有，就直接补
+ * `meta.volatile`（两者等价：`.volatile()` 内部即 `this.extra('volatile', true)`）。
+ *
+ * @param {object} schema schemastery Schema
+ * @returns {object} 标好 volatile 的 Schema
+ */
+function volatileField(schema) {
+  if (typeof schema.volatile === 'function') return schema.volatile()
+  schema.meta = { ...schema.meta, volatile: true }
+  return schema
+}
+
+/**
+ * 判定宿主 settings 服务属于哪一代接口。
+ *
+ * - `install-section`：0.1.2-alpha.2 ~ 0.1.6.x，服务上带 `installSection(...)`；
+ *   插件显式注册命名空间，由 settings 托管读写。
+ * - `volatile-config`：0.1.7-alpha.1 起（含 0.2.x），`installSection` 已删除，
+ *   改由 `SettingsForms` 按 Config schema 自动出表单，插件只读自己的 Config 引用。
+ * - `unknown`：都不认识（未来的新接口），此时界面配置不可用但 MCP 仍可挂载。
+ *
+ * @param {object|undefined} settings 注入的 settings 服务
+ * @returns {'install-section'|'volatile-config'|'unknown'} 接口世代
+ */
+export function detectSettingsApi(settings) {
+  if (typeof settings?.installSection === 'function') return 'install-section'
+  if (typeof settings?.configure === 'function') return 'volatile-config'
+  return 'unknown'
+}
+
+/**
+ * 解析本插件在 profile 里的条目 id。
+ *
+ * 0.1.7+ 的 `describe()` / `mutate()` 都以条目 id 为 key，而这个 id 由 loader
+ * 依据包名生成、随组合方式变化，不能在源码里写死。运行中的 fiber 上带着
+ * 自己的 entry（`fiber.entry.options.id`），这是唯一可靠的来源。
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx 插件上下文
+ * @returns {string} 条目 id；取不到时退回命名空间常量
+ */
+export function resolveEntryId(ctx) {
+  const id = ctx?.fiber?.entry?.options?.id
+  return typeof id === 'string' && id !== '' ? id : SETTINGS_NAMESPACE
+}
 
 /**
  * 单个 MCP 服务的配置。
@@ -88,7 +149,9 @@ const Server = Schema.object({
  * @property {Record<string, object>} servers MCP 服务清单
  */
 export const Config = Schema.object({
-  servers: Schema.dict(Server).default({}),
+  // `servers` 标 volatile：DSH 0.1.7+ 只把 volatile 字段投影成可编辑表单，
+  // 且只有 volatile 变更才能原地写回运行中的 Config（不重启插件 fiber）。
+  servers: volatileField(Schema.dict(Server).default({})),
 })
 
 /**
@@ -105,6 +168,23 @@ export const Config = Schema.object({
 export async function apply(ctx, config) {
   /** 当前生效的配置读取器；settings 服务缺失时退回组合层配置 */
   let source = () => config
+
+  /**
+   * 当前生效的服务清单。
+   *
+   * 每次调用都重新读一遍源配置并剥掉 volatile 包装：DSH 0.1.7+ 的 volatile
+   * 字段是 `{ get }` 冻结对象、内部快照会被 loader 原地替换，缓存住解包结果
+   * 就会永远停在旧值（甚至拿到 `{}`）。
+   */
+  const readServers = () => unwrapVolatile(source().servers) ?? {}
+
+  /**
+   * settings 描述符的寻址键：旧世代是插件命名空间，0.1.7+ 是 profile 条目 id。
+   * 用可变绑定 + getter 传给桥，是因为 settings 与 webServer 两个注入是同级的，
+   * 注册路由时 settings 可能尚未就绪。
+   */
+  let settingsKey = SETTINGS_NAMESPACE
+
 
   /** serverName → { entryId, key }，key 是实例配置指纹，用于判断是否需要 update */
   const mounted = new Map()
@@ -151,7 +231,7 @@ export async function apply(ctx, config) {
    * 一个配错的服务不该让插件整体卸载，也不该拖垮其他服务。
    */
   async function reconcile() {
-    const { desired, skipped } = planServers(source().servers)
+    const { desired, skipped } = planServers(readServers())
     const failures = []
 
     // 先退再进：先释放不再需要的 serverName，避免「改名」时新旧实例
@@ -220,7 +300,7 @@ export async function apply(ctx, config) {
    * 当前配置实时推导：enabled 为 false 才是真未启动；已启用但尚未挂载则报「启动中」。
    */
   function describeServers() {
-    const current = source().servers ?? {}
+    const current = readServers()
     // 实时判断每个服务是否被 planServers 跳过（配置不完整 / 未启用），不取陈旧 lastPlan
     const { skipped } = planServers(current)
     const skipReasons = new Map(skipped.map((item) => [item.name, item.reason]))
@@ -258,24 +338,59 @@ export async function apply(ctx, config) {
 
   /** 工具清单：按已配置的服务归组，另外单列不属于任何配置项的 mcp 工具 */
   function describeTools() {
-    return groupTools(ctx.tools, Object.keys(source().servers ?? {}))
+    return groupTools(ctx.tools, Object.keys(readServers()))
   }
 
-  // 接入 settings：等 settings 服务就绪（DSH ≥ 0.1.2-alpha 提供）后再注册面板，
-  // 缺失时（headless / CLI）这段不执行，下面的 onChange() 兜底对账一次。
-  // 新接口用注入的 settings 服务的 installSection（旧顶层 installSettingsSection 已移除）。
+  // 接入 settings，两代接口并存：
+  // - 0.1.2-alpha.2 ~ 0.1.6.x：服务上带 installSection，显式注册命名空间；
+  // - 0.1.7-alpha.1 起（含 0.2.x）：installSection 已删除，配置引用本身即权威源，
+  //   volatile 字段变更会经 loader 原地写回运行中的 Config 对象并广播
+  //   `loader/volatile-update`，我们只需在收到事件后重新对账。
+  // 缺失 settings 时（headless / CLI）整段不执行，下面的 onChange() 兜底对账一次。
   ctx.inject(['settings'], (sctx) => {
-    sctx.settings.installSection(sctx, SETTINGS_NAMESPACE, Config, config, {
-      setSource: (current) => {
-        source = current
-      },
-      onChange,
-    })
+    const settings = sctx.settings
+    const api = detectSettingsApi(settings)
+
+    if (api === 'install-section') {
+      settingsKey = SETTINGS_NAMESPACE
+      settings.installSection(sctx, SETTINGS_NAMESPACE, Config, config, {
+        setSource: (current) => {
+          source = current
+        },
+        onChange,
+      })
+      return
+    }
+
+    if (api === 'volatile-config') {
+      // 新世代按条目 id 寻址，桥路由要跟着切
+      settingsKey = resolveEntryId(ctx)
+      // 本插件自带页面：声明 auto:false，避免再生成一份同构的自动表单
+      sctx.effect(() => settings.configure({ auto: false }, ctx.fiber))
+      // volatile 字段已由 loader 原地写回 config 引用，这里只需重新对账。
+      // 不按 paths 过滤：reconcile 用配置指纹判重，无关变更不会触碰 MCP 实例。
+      sctx.on('loader/volatile-update', () => {
+        void onChange()
+      })
+      return
+    }
+
+    ctx.logger.warn(
+      '[dsh-wall-mcp-manager] 未识别的 settings 服务接口（既无 installSection 也无 configure），' +
+        '界面配置暂不可用；MCP 仍按组合层配置挂载',
+    )
   })
 
   // 桥路由：webServer 缺失时（headless / CLI）不注册，MCP 挂载不受影响
   ctx.inject(['webServer'], (wctx) => {
-    wctx.effect(() => registerBridgeRoutes(wctx, { describeServers, describeTools }))
+    wctx.effect(() =>
+      registerBridgeRoutes(wctx, {
+        describeServers,
+        describeTools,
+        // 延迟求值：路由注册时 settings 可能还没就绪，真实键要等注入回调跑完
+        settingsKey: () => settingsKey,
+      }),
+    )
   })
 
   // 没有 settings 服务时上面不会触发，这里兜底对账一次。

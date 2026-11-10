@@ -18,7 +18,20 @@ import {
   unwrapOutputSchema,
   groupTools,
   describeTool,
+  unwrapVolatile,
 } from '../src/inventory.js'
+
+/** 造一个与 cosmokit `createVolatile` 同形的最小 volatile 引用 */
+const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
+function fakeVolatile(initial) {
+  let current = initial
+  return Object.freeze({
+    get: () => current,
+    [VOLATILE_WRITE]: (next) => {
+      current = next
+    },
+  })
+}
 
 test('MCP_PACKAGE 指向运行时挂载的 mcp-client 包', () => {
   assert.equal(MCP_PACKAGE, '@deepseek-ai/dsh-mcp-client')
@@ -232,4 +245,48 @@ test('describeTool 输出参数、rawName 与拆包后的返回契约', () => {
   assert.equal(view.description, '读取文件')
   assert.deepEqual(view.parameters.required, ['path'])
   assert.equal(view.output.kind, 'structured')
+})
+
+test('unwrapVolatile 对普通值原样返回', () => {
+  const plain = { fs: { command: 'npx' } }
+  assert.equal(unwrapVolatile(plain), plain)
+  assert.equal(unwrapVolatile(undefined), undefined)
+  assert.equal(unwrapVolatile(null), null)
+  assert.equal(unwrapVolatile('x'), 'x')
+})
+
+test('unwrapVolatile 剥掉 volatile 包装（DSH 0.1.7+ 的 { get } 冻结对象）', () => {
+  const ref = fakeVolatile({ fs: { command: 'npx', enabled: true } })
+  const value = unwrapVolatile(ref)
+  assert.equal(value.fs.command, 'npx')
+  // 这不是多余断言：不剥包装时 Object.keys 只能拿到 ['get']，
+  // 整份服务清单会静默变成 0 个服务
+  assert.deepEqual(Object.keys(value), ['fs'])
+})
+
+test('unwrapVolatile 每次都读最新快照（loader 原地提交后不能停在旧值）', () => {
+  const ref = fakeVolatile({ a: { enabled: true } })
+  assert.deepEqual(Object.keys(unwrapVolatile(ref)), ['a'])
+  ref[VOLATILE_WRITE]({ b: { enabled: true } })
+  assert.deepEqual(Object.keys(unwrapVolatile(ref)), ['b'])
+})
+
+test('unwrapVolatile 支持多层包装且幂等', () => {
+  const inner = fakeVolatile({ fs: { command: 'npx' } })
+  const outer = fakeVolatile(inner)
+  assert.equal(unwrapVolatile(outer).fs.command, 'npx')
+  assert.equal(unwrapVolatile(unwrapVolatile(outer)).fs.command, 'npx')
+})
+
+test('配置来自 volatile 字段时 planServers 仍能算出挂载计划（回归：静默 0 个服务）', () => {
+  const servers = unwrapVolatile(
+    fakeVolatile({
+      fs: { enabled: true, command: 'npx', args: ['-y', 'server-fs'] },
+      web: { enabled: false, url: 'http://127.0.0.1:9000/mcp' },
+    }),
+  )
+  const { desired, skipped } = planServers(servers)
+  assert.deepEqual([...desired.keys()], ['fs'])
+  assert.equal(desired.get('fs').config.command, 'npx')
+  assert.deepEqual(skipped, [{ name: 'web', reason: '未启动' }])
 })

@@ -37,6 +37,40 @@ export function toolPrefix(serverName) {
   return `mcp__${serverName}__`
 }
 
+/**
+ * cosmokit 的 volatile 写标记。用 `Symbol.for` 取全局符号，因此不依赖 cosmokit
+ * 是否被提升、也不怕 ESM/CJS 双副本——两边的符号是同一个。
+ */
+const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
+
+/**
+ * 剥掉 schemastery 的 volatile 包装，取回普通值。
+ *
+ * DSH 0.1.7-alpha.1 起，标记为 `.volatile()` 的配置字段解析结果**不是透明代理**，
+ * 而是 `Object.freeze({ get, [Symbol.for('cosmokit.volatile.write')]: fn })`。
+ * 直接 `Object.keys()` / `Object.entries()` 只会拿到 `['get']`，于是整份服务清单
+ * 会静默变成「0 个服务」——正是最容易漏掉的回归。配置读取必须先 `get()`。
+ *
+ * 非 volatile 值原样返回；嵌套多层包装也一并剥掉（幂等）。
+ *
+ * @param {unknown} value 解析后的配置值
+ * @returns {unknown} 普通值
+ */
+export function unwrapVolatile(value) {
+  let current = value
+  const seen = new Set()
+  while (
+    current !== null &&
+    typeof current === 'object' &&
+    VOLATILE_WRITE in current &&
+    !seen.has(current)
+  ) {
+    seen.add(current)
+    current = typeof current.get === 'function' ? current.get() : undefined
+  }
+  return current
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

@@ -2,6 +2,39 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 0.2.1 - 2026-11-05
+
+### 修复
+- **兼容 DSH 0.1.7-alpha.1 起（含 0.2.x）的 settings 新接口**。该版本删除了
+  `ctx.settings.installSection`，改为「`Config` 里 `.volatile()` 标出可热改字段 +
+  `SettingsForms` 按 schema 投影表单」，并按 profile 条目 id 而非命名空间寻址。
+  0.2.0 在新宿主上的表现是：注入回调抛 `sctx.settings.installSection is not a function`，
+  设置页读配置返回 `namespace-unregistered`，界面完全无法改 MCP 配置（MCP 本身仍按
+  组合层配置挂载）。本机实测运行的正是 `dsh 0.2.0-rc.2` / `dsh-settings 0.2.0-rc.2`。
+- **`servers` 字段标记为 volatile**，否则 0.1.7+ 的自动表单根本不会投影出本插件的配置。
+- **修复 volatile 字段的读取陷阱**：volatile 字段解析结果是 `Object.freeze({ get })`
+  而非透明代理，直接 `Object.keys()` 只能拿到 `['get']`，会让服务清单静默变成「0 个服务」。
+  新增 `unwrapVolatile()`，所有配置读取（对账、状态推导、工具归组）都先解包。
+
+### 新增
+- `detectSettingsApi()`：按能力探测 settings 接口世代（`install-section` / `volatile-config` / `unknown`），
+  未知接口只告警降级，不再让插件加载失败。
+- 新世代下 `settings.configure({ auto: false }, ctx.fiber)` 声明自带页面，
+  并监听 `loader/volatile-update` 重新对账（配置指纹判重，无关变更不重连 MCP）。
+- 桥路由不再写死命名空间：`locateDescriptor()` 按运行时条目 id（`ctx.fiber.entry.options.id`）
+  定位描述符，以命名空间常量与 `wall-mcp-manager` 后缀兜底；`mutate` 用解析出的真实 ns。
+- `scripts/verify-dsh-versions.mjs` 改为**按世代分组核对**：旧世代校验 `installSection(5 参)` /
+  `register(3 参)`，新世代校验 `configure` / `describe` / `mutate` / `volatileForm` / 条目 id 寻址，
+  并要求两代互斥。必检版本增至 `0.1.6-alpha.2`、`0.1.7-rc.2`、`0.2.0-rc.2`、`0.2.2-rc.1`。
+- 新增 `tests/settings-compat.test.mjs`（13 项），`inventory` 增 5 项 volatile 解包用例，
+  单测总数 55 → 73，全过。
+
+### 变更
+- 运行时依赖 `@deepseek-ai/schemastery` 由 `^3.18.1` 提升到 `~3.18.4`（`.`volatile()` 自 3.18.4 起提供，
+  与 DSH 0.2.x 自带的 3.18.4 对齐）。
+- `dsh.compatibility` 增加 `settingsApiGenerations` 与 `staticallyVerifiedVersions`，
+  区分「真机验证」与「静态核对」，不再声称 0.2.x 已真机验证。
+
 ## 0.2.0 - 2026-09-19
 
 ### 破坏性变更

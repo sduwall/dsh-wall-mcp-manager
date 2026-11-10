@@ -14,20 +14,26 @@ DSH（DeepSeek Harness）插件：集中管理 MCP 服务配置，并展示每�
 
 ## DSH 版本兼容
 
-本插件 **0.2.0+ 仅支持 DSH ≥ 0.1.2-alpha**（对应 `@deepseek-ai/dsh-settings` ≥ `0.1.2-alpha.2`）。
+本插件 **0.2.1+ 同时支持两代 settings 接口**，覆盖 DSH `>=0.1.2-alpha`（对应
+`@deepseek-ai/dsh-settings` ≥ `0.1.2-alpha.2`）。启动时用 `detectSettingsApi()` 探测宿主，
+自动走对应分支：
 
+| 世代 | dsh-settings 版本 | 插件依赖的接口 |
+| --- | --- | --- |
+| `install-section` | `0.1.2-alpha.2` ~ `0.1.6.x` | `ctx.settings.installSection(owner, ns, schema, entry, hooks)` 显式注册命名空间 |
+| `volatile-config` | `0.1.7-alpha.1` 起（含 `0.2.x`） | `Config` 里 `.volatile()` 标出可热改字段 + `settings.configure({ auto: false })` + 监听 `loader/volatile-update` 重新对账；描述符按 profile **条目 id** 寻址 |
+
+- **分界点是 0.1.7-alpha.1**：该版本删除了 `installSection`，0.2.0 插件因此在 0.1.7+/0.2.x
+  上设置页直接失效（报 `sctx.settings.installSection is not a function`，界面显示
+  `namespace-unregistered`）。0.2.1 已修。
 - **旧版 DSH（≤ 0.1.1-rc.2）不兼容**：该版本线移除/重构了设置面板 API，旧插件一加载即报
   `does not provide an export named 'installSettingsSection'`。
-- **已验证的版本范围**：`0.1.2-alpha.2` 起全部已发布版本（含 0.1.5-rc.2、0.1.6-alpha.2 等）设置 API 表面一致
-  （均为注入的 `ctx.settings.installSection(owner, ns, schema, entry, hooks)`）。
-- **实机验证通过的版本**（`package.json` 的 `dsh.compatibility.verifiedDshVersions`，以下均为真机加载验证：npx 实装 DSH、实际启动并确认 web 可访问、本插件成功加载且能正常拉起/管理 MCP server）：
-  - `0.1.2-alpha.2`（兼容下限；0.1.2-alpha.3/.4/.5 与其 API 完全一致，已通过静态核对覆盖）
-  - `0.1.5-rc.2`（latest 稳定线）
-  - `0.1.6-alpha.2`（alpha 线）
-  以上版本已在本机经 `npx` 实机加载本插件验证可正常运行。
-- **校验方式**：发布前运行 `node scripts/verify-dsh-versions.mjs` 逐个核对已发布版本接口，
-  任一不符即非零退出。若 DSH 未来再改接口，脚本先报警，届时再升插件大版本。
-  安装后亦可用 `npm run verify:dsh` 复检当前 DSH 版本是否仍兼容。
+- **真机验证过的版本**（`dsh.compatibility.verifiedDshVersions`）：`0.1.2-alpha.2`（兼容下限）、
+  `0.1.5-rc.2`（旧稳定线）、`0.1.6-alpha.2`（旧 alpha 线）。
+- **静态核对过的版本**（`dsh.compatibility.staticallyVerifiedVersions`）：`0.1.7-rc.2`、
+  `0.2.0-rc.2`、`0.2.2-rc.1`——即 0.1.7 起全部 19 个已发布版本的接口形状均由脚本逐个比对。
+- **校验方式**：`node scripts/verify-dsh-versions.mjs` 按世代分组核对全部已发布版本，
+  任一版本落到未知世代、或世代内签名变化即非零退出。安装后可用 `npm run verify:dsh` 复检。
 
 如需在旧版 DSH 上运行，请锁定 `@sduwall/dsh-wall-mcp-manager@0.1.0`。
 
@@ -166,7 +172,8 @@ modeled that way"）。若按 union 建模，凭据就会随 `describe` 原文�
   配置里直接挂载的 mcp-client 实例），只能查看契约，不能在此修改其配置。
 
 > 限制：界面依赖本机浏览器访问 DSH 的 Web 服务（回环校验）。通过远程地址访问 GUI 时
-> 无法读写配置，请改用 `$DSH_HOME/settings.yaml`。
+> 无法读写配置，DSH 0.1.6 及更早请改用 `$DSH_HOME/settings.yaml`；0.1.7+ / 0.2.x 起
+> settings.yaml 会被一次性导入 profile 配置，请改 profile 的 patch 层（`cordis.patch.yml`）。
 >
 > DSH 官方「插件配置」页只渲染 `dsh-host-apiproxy` 中 `WEB_SETTINGS_NAMESPACES` 白名单
 > 内的命名空间，该白名单是包内硬编码常量，仓库外插件无法挂进去；本插件因此走自建
