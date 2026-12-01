@@ -58,19 +58,22 @@
       "verifiedDshVersions": [
         "0.1.2-alpha.2",
         "0.1.5-rc.2",
-        "0.1.6-alpha.2"
+        "0.1.6-alpha.2",
+        "0.2.0-rc.2",
+        "0.2.2-rc.5"
       ],
       "staticallyVerifiedVersions": [
         "0.1.7-rc.2",
         "0.2.0-rc.2",
-        "0.2.2-rc.1"
+        "0.2.2-rc.1",
+        "0.2.3-alpha.3"
       ],
       "settingsApiGenerations": {
         "install-section": "dsh-settings 0.1.2-alpha.2 ~ 0.1.6.x：ctx.settings.installSection(owner, ns, schema, entry, hooks) 显式注册命名空间",
         "volatile-config": "dsh-settings 0.1.7-alpha.1 起（含 0.2.x）：installSection 已删除；改为 Config 里 .volatile() 标出可热改字段，SettingsForms 按 schema 投影表单并按 profile 条目 id 寻址，变更经 loader/volatile-update 原地写回"
       },
-      "verifiedRange": ">=0.1.2-alpha.2（0.1.2-alpha.2 ~ 0.1.6-alpha.2 为真机加载验证；0.1.7 起的全部已发布版本经 scripts/verify-dsh-versions.mjs 静态核对两代 API 一致）",
-      "note": "0.2.1 起同时兼容两代 settings 接口：启动时用 detectSettingsApi 探测，旧世代走 installSection，新世代（0.1.7+/0.2.x）走 volatile 配置 + configure({auto:false}) + loader/volatile-update 重新对账。0.1.7-alpha.1 是分界点——它删除了 installSection，也是单方面破坏 0.2.0 的直接原因。桥路由不再写死命名空间：按运行时条目 id（ctx.fiber.entry.options.id）定位描述符，并以命名空间常量与 `wall-mcp-manager` 后缀兜底。verifiedDshVersions 为真机加载验证过的版本；staticallyVerifiedVersions 为仅静态核对（拉取 unpkg 产物比对 API 表面）的版本，发布前建议用 `npm run verify:dsh` 复检，真机可用 `dsh --profile <p>` 加载后确认设置页可读写。"
+      "verifiedRange": ">=0.1.2-alpha.2（覆盖全部 39 个已发布 dsh-settings 版本；旧世代 13 个 install-section + 新世代 26 个 volatile-config 均经 scripts/verify-dsh-versions.mjs 静态核对两代 API 一致，最新核对至 0.2.3-alpha.3）",
+      "note": "0.2.1 起同时兼容两代 settings 接口：启动时用 detectSettingsApi 探测，旧世代走 installSection，新世代（0.1.7+/0.2.x）走 volatile 配置 + configure({auto:false}) + loader/volatile-update 重新对账。0.1.7-alpha.1 是分界点——它删除了 installSection，也是单方面破坏 0.2.0 的直接原因。桥路由不再写死命名空间：按运行时条目 id（ctx.fiber.entry.options.id）定位描述符，并以命名空间常量与 `wall-mcp-manager` 后缀兜底。verifiedDshVersions 为真机加载验证过的版本；staticallyVerifiedVersions 为仅静态核对（拉取 unpkg 产物比对 API 表面）的版本，发布前建议用 `npm run verify:dsh` 复检，真机可用 `dsh --profile <p>` 加载后确认设置页可读写。注意 DSH CLI 从 0.2.2-rc.1 起要求 Node >=24.9.0、0.2.3-alpha 起要求 ^24.22.3 || >=26.13.1，这是宿主自身门槛，与本插件（Node >=20）无关。"
     }
   },
   "dependencies": {

@@ -29,13 +29,19 @@ DSH（DeepSeek Harness）插件：集中管理 MCP 服务配置，并展示每�
 - **旧版 DSH（≤ 0.1.1-rc.2）不兼容**：该版本线移除/重构了设置面板 API，旧插件一加载即报
   `does not provide an export named 'installSettingsSection'`。
 - **真机验证过的版本**（`dsh.compatibility.verifiedDshVersions`）：`0.1.2-alpha.2`（兼容下限）、
-  `0.1.5-rc.2`（旧稳定线）、`0.1.6-alpha.2`（旧 alpha 线）。
+  `0.1.5-rc.2`（旧稳定线）、`0.1.6-alpha.2`（旧 alpha 线）、`0.2.0-rc.2`、`0.2.2-rc.5`
+  （新世代，已确认设置页读写链路正常）。
 - **静态核对过的版本**（`dsh.compatibility.staticallyVerifiedVersions`）：`0.1.7-rc.2`、
-  `0.2.0-rc.2`、`0.2.2-rc.1`——即 0.1.7 起全部 19 个已发布版本的接口形状均由脚本逐个比对。
+  `0.2.0-rc.2`、`0.2.2-rc.1`、`0.2.3-alpha.3` 等全部 **39 个已发布版本**（旧世代 13 +
+  新世代 26）均由脚本逐个比对接口形状并全绿，最新核对至 `0.2.3-alpha.3`（2026-11-28）。
 - **校验方式**：`node scripts/verify-dsh-versions.mjs` 按世代分组核对全部已发布版本，
   任一版本落到未知世代、或世代内签名变化即非零退出。安装后可用 `npm run verify:dsh` 复检。
+- **Node 版本提醒**（宿主自身门槛，非本插件要求）：本插件要求 Node ≥ 20；但 DSH CLI 从
+  `0.2.2-rc.1` 起要求 Node ≥ 24.9.0，从 `0.2.3-alpha` 起进一步收紧到
+  `^24.22.3 || >=26.13.1`。升级 CLI 到这些版本前需先升级 Node，否则安装期会因 engines
+  不满足被拦（若未开启 `engine-strict` 可勉强运行，但不建议）。
 
-如需在旧版 DSH 上运行，请锁定 `@sduwall/dsh-wall-mcp-manager@0.1.0`。
+如需在旧版 DSH（≤ 0.1.1-rc.2）上运行，请锁定 `@sduwall/dsh-wall-mcp-manager@0.1.0`。
 
 ## 它做什么
 
@@ -219,7 +225,15 @@ modeled that way"）。若按 union 建模，凭据就会随 `describe` 原文�
 
 ## 安装
 
-**从 npm 安装（发布后推荐）：**
+**该装哪个版本？** 取决于你的 DSH 版本——选错会导致设置页打不开：
+
+| 你的 DSH / dsh-settings 版本 | 应装的插件版本 | 说明 |
+| --- | --- | --- |
+| `>=0.1.7-alpha.1`（含全部 `0.2.x`） | **0.2.1+** | 必须用 0.2.1；0.2.0 会因 `installSection` 被删而设置页失效 |
+| `0.1.2-alpha.2` ~ `0.1.6.x` | 0.2.1（推荐）或 0.2.0 | 0.2.1 两代接口都支持，旧世代走 `installSection` |
+| `<=0.1.1-rc.2`（旧顶层接口） | 0.1.0 | 0.2.0 起不再支持该版本线 |
+
+**从 npm 安装（推荐）：**
 
 ```bash
 dsh plugin --profile <profile> add @sduwall/dsh-wall-mcp-manager
@@ -266,9 +280,11 @@ dsh plugin --profile <profile> add github:sduwall/dsh-wall-mcp-manager#v0.2.0
 
 ```bash
 npm test
-# 等价于
+# 等价于（共 73 项）
 node tests/inventory.test.mjs && node tests/mcp-bridge.test.mjs \
-  && node tests/client-bundle.test.mjs
+  && node tests/client-bundle.test.mjs && node tests/settings-compat.test.mjs
+
+npm run verify:dsh   # 核对全部已发布 dsh-settings 版本的两代 API 表面
 ```
 
 测试直接运行文件（避免 `node --test` 在受限沙箱下的子进程限制）。
@@ -288,6 +304,10 @@ node tests/inventory.test.mjs && node tests/mcp-bridge.test.mjs \
   验证 `__ModuleLoader__` 握手 id、`inject`（缺了 `slots`，bundle 会在真实运行时 FAILED）、
   槽位注册，以及 `draftToOps` —— 那是界面改动翻成 mutate 操作的唯一出口，一旦它在
   凭据框留空时多写一个 `secretEnv`，宿主侧再怎么脱敏也救不回来。
+- **settings 兼容测试**（`settings-compat.test.mjs`）：覆盖两代接口的探测与降级分支——
+  `detectSettingsApi()` 对 `install-section` / `volatile-config` / 未知接口的判定，以及
+  volatile 字段解包（`Object.freeze({get})` 直接 `Object.keys()` 只会拿到 `['get']`，不解包会让
+  服务清单静默变空）。这是 0.2.1 兼容修复的回归防线。
 
 ## 目录结构
 
@@ -298,10 +318,12 @@ dsh-wall-mcp-manager/
 ├── lib/
 │   └── client.js         # 浏览器端 bundle：设置界面「MCP 服务」页面（settings.section）
 ├── src/
-│   ├── index.js          # Cordis 插件入口：Config Schema + 服务清单对账（挂载/更新/卸载）
+│   ├── index.js          # Cordis 插件入口：Config Schema + 服务清单对账 + 两代 settings 接口探测
 │   ├── inventory.js      # 纯函数层：配置校验与翻译、挂载计划与指纹、返回 schema 拆包、工具归组
 │   └── mcp-bridge.js     # 回环配置桥路由：describe / mutate / servers / tools
-└── tests/                # 纯函数测试 + 配置桥测试（真实 settings）+ 客户端 bundle 契约测试
+├── scripts/
+│   └── verify-dsh-versions.mjs  # 核对全部已发布 dsh-settings 版本的两代 API 表面
+└── tests/                # 纯函数 + 配置桥（真实 settings）+ 客户端 bundle + settings 兼容测试
 ```
 
 ## 发布
