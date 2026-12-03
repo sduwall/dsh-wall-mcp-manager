@@ -94,6 +94,7 @@
   "scripts": {
     "test": "node tests/inventory.test.mjs && node tests/mcp-bridge.test.mjs && node tests/client-bundle.test.mjs && node tests/settings-compat.test.mjs",
     "verify:dsh": "node scripts/verify-dsh-versions.mjs",
-    "prepublishOnly": "npm test && npm run verify:dsh"
+    "verify:dsh:runtime": "node scripts/verify-dsh-runtime.mjs",
+    "prepublishOnly": "npm test && npm run verify:dsh && npm run verify:dsh:runtime"
   }
 }
